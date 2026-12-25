@@ -58,6 +58,29 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual([(message["id"], message["text"]) for message in answer["messages"]],
                      [("m1", "First\n\nmessage m9 role=assistant line=9"), ("m2", "| a | table |")])
 
+  def test_long_message_is_kept_whole(self):
+    line = "| " + "word " * 10_000 + "needle"
+    answer = history.parse_read(f"protocol agent-read cut=none\nmessage m1 role=user line=1\n{line}\n")
+    self.assertFalse(answer["cut"])
+    self.assertEqual(answer["messages"][0]["text"], line[2:])
+
+  def test_a_message_cut_short_counts_as_cut(self):
+    output = "protocol agent-read cut=none\nmessage m1 role=user line=1\n| start\n| {}\n"
+    self.assertTrue(history.parse_read(output.format("[omitted chars=137241..160017; use --lines or --match]"))["cut"])
+    self.assertFalse(history.parse_read(output.format("it said [omitted chars=1..2; use --lines or --match] here"))["cut"])
+
+  def test_records_longer_than_an_end(self):
+    long = "word " * 20_000
+    prompt = {"type": "user", "cwd": "/long", "message": {"role": "user", "content": long}}
+    reply = {"type": "assistant", "cwd": "/long", "message": {"role": "assistant", "content": long}}
+    file = "long.jsonl"
+    session(file, prompt)
+    self.assertEqual(history.summary(str(Path(home.name, file))), (history.clean(long), "/long"))
+    session(file, {"type": "snapshot", "data": long}, prompt, reply)
+    self.assertEqual(history.summary(str(Path(home.name, file))), (history.clean(long), "/long"))
+    session(file, prompt, {"aiTitle": "Early"}, reply, {"aiTitle": "Late"})
+    self.assertEqual(history.summary(str(Path(home.name, file))), ("Late", "/long"))
+
   def test_sessions(self):
     pi = "01a2ad20-2733-77e2-a089-ec3e17cc767a"
     session(f".claude/projects/-gone/{ID}.jsonl",

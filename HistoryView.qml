@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -53,7 +54,7 @@ FocusScope {
   function move(delta) {
     if (widget.sessions.length === 0) return
     pointerGate.reset()
-    widget.selected = Math.max(0, Math.min(widget.sessions.length - 1, widget.selected + delta))
+    widget.select(Math.max(0, Math.min(widget.sessions.length - 1, widget.selected + delta)))
     list.positionViewAtIndex(widget.selected, ListView.Contain)
   }
 
@@ -87,6 +88,24 @@ FocusScope {
       text: view.agentNames[parent.agent] || ""
       font.pixelSize: Style.font.caption
       font.bold: true
+    }
+  }
+
+  // Over stdin: a long message does not fit in an argument.
+  Process {
+    id: copier
+    property string payload: ""
+    command: ["wl-copy", "--type", "text/plain"]
+    function copy(text) {
+      if (running) return
+      payload = text
+      stdinEnabled = true
+      running = true
+    }
+    onStarted: {
+      write(payload)
+      payload = ""
+      stdinEnabled = false
     }
   }
 
@@ -155,7 +174,6 @@ FocusScope {
       id: listKeys
       Keys.onPressed: function(event) {
         var page = Math.max(1, Math.floor(list.height / view.rowHeight) - 1)
-        var session = view.widget.sessions[view.widget.selected]
         switch (event.key) {
           case Qt.Key_Up: view.move(-1); break
           case Qt.Key_Down: view.move(1); break
@@ -171,9 +189,7 @@ FocusScope {
             break
           case Qt.Key_Return:
           case Qt.Key_Enter:
-            if (view.widget.needsSetup) view.widget.install()
-            else if (event.modifiers & Qt.ControlModifier) view.widget.resume(session)
-            else view.widget.read(session)
+            view.widget.choose(event.modifiers & Qt.ControlModifier ? "resume" : "read")
             break
           default: return
         }
@@ -469,7 +485,7 @@ FocusScope {
           foreground: view.faint
           hoverColor: view.ink
           fontSize: Style.font.body
-          onClicked: Quickshell.execDetached(["wl-copy", "--", message.modelData.text])
+          onClicked: copier.copy(message.modelData.text)
         }
       }
     }

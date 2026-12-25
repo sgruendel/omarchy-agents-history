@@ -20,6 +20,11 @@ BarWidget {
   property var sessions: []
   property int selected: 0
   property bool loaded: false
+  // The question the list answers, whether that is no longer the one asked, and
+  // what Enter is waiting to do once the answer is in: "read" or "resume".
+  property string shown: ""
+  property bool stale: false
+  property string pending: ""
 
   // The session being read, null on the list.
   property var reading: null
@@ -35,10 +40,12 @@ BarWidget {
   function open() {
     if (opened) return
     opened = true
+    // Sessions, and the folder of the terminal in use, may have changed since.
+    stale = true
     // A transcript stays open where it was; the list catches up with what's new.
     if (!reading) refresh()
   }
-  function close() { opened = false }
+  function close() { opened = false; pending = "" }
   function toggle() { opened ? close() : open() }
   function closeForPopoutSwitch() {
     popoutSwitchClosing = true
@@ -58,17 +65,42 @@ BarWidget {
   function search(text) {
     if (text === query) return
     query = text
+    stale = true
+    pending = ""
     typing.restart()
   }
 
   function setHere(value) {
     if (here === value) return
     here = value
+    stale = true
+    pending = ""
     refresh()
+  }
+
+  // A row the arrow keys went to is the one meant, whatever is still to come.
+  function select(index) {
+    if (index === selected || needsSetup) return
+    selected = index
+    stale = false
+    pending = ""
+  }
+
+  function choose(action) {
+    if (stale) {
+      pending = action
+      if (typing.running) refresh()
+    } else if (needsSetup) {
+      // The setup page hides the list. Only its button installs: a key pressed
+      // for a search could land just as the page appears.
+      return
+    } else if (action === "resume") resume(sessions[selected])
+    else read(sessions[selected])
   }
 
   function read(session) {
     if (!session) return
+    pending = ""
     messages = []
     cut = false
     problem = null
@@ -80,6 +112,7 @@ BarWidget {
     reading = null
     messages = []
     problem = null
+    if (stale) refresh()
   }
 
   function resume(session) {
@@ -111,9 +144,18 @@ BarWidget {
       root.problem = answer.error ? answer : null
       var before = root.sessions[root.selected]
       root.sessions = answer.sessions || []
+      var question = JSON.stringify(list.command)
+      var same = question === root.shown
+      root.shown = question
       // The cursor stays on its session when the list refreshes around it.
       var at = before ? root.sessions.findIndex(function(session) { return session.id === before.id }) : -1
-      root.selected = root.query === "" && at > 0 ? at : 0
+      root.selected = (root.query === "" || same) && at > 0 ? at : 0
+      // More was typed since this was asked: its own answer is still to come.
+      if (typing.running) return
+      root.stale = false
+      var action = root.pending
+      root.pending = ""
+      if (action !== "" && !root.problem) root.choose(action)
     }
   }
 

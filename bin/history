@@ -30,7 +30,7 @@ UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 LIMIT = 60
 END_BYTES = 64 * 1024
 READ_CHARS = 150_000
-MESSAGE_CHARS = 20_000
+OMITTED = re.compile(r"\[omitted chars=\d+\.\.\d+; use --lines or --match\]")
 
 
 def clean(text, limit=300):
@@ -85,23 +85,50 @@ def codex_threads():
     return {}
 
 
-def records(path):
-  """The JSON records at both ends of a session file, which hold its folder and titles."""
-  if not path.endswith(".jsonl"):
-    return
-  with open(path, "rb") as file:
-    chunk = file.read(END_BYTES)
-    size = os.fstat(file.fileno()).st_size
-    if size > END_BYTES:
-      file.seek(max(END_BYTES, size - END_BYTES))
-      chunk += b"\n" + file.read(END_BYTES)
-  for line in chunk.split(b"\n"):
+def records(lines):
+  for line in lines:
     try:
       record = json.loads(line)
     except ValueError:
       continue
     if isinstance(record, dict):
       yield record
+
+
+def titles_of(record):
+  """The title a record gives its session: the user's own, and the agent's."""
+  named = record.get("customTitle") or (record.get("name") if record.get("type") == "session_info" else "")
+  return named or "", record.get("aiTitle") or ""
+
+
+def summary(path):
+  """A session file's title and folder, from its two ends."""
+  if not path.endswith(".jsonl"):
+    return "", ""
+  named = title = prompt = cwd = ""
+  with open(path, "rb") as file:
+    size = os.fstat(file.fileno()).st_size
+    file.seek(max(0, size - END_BYTES))
+    for record in records(file.read().split(b"\n")):
+      own, given = titles_of(record)
+      named, title = own or named, given or title
+    late_named, late_title = named, title
+    # A single record can be longer than an end, so the start is read by whole
+    # records, and on for as long as the folder or any title is missing.
+    file.seek(0)
+    seen = 0
+    named = title = ""
+    for line in file:
+      seen += len(line)
+      for record in records([line]):
+        payload = record.get("payload")
+        cwd = cwd or record.get("cwd") or (payload.get("cwd") if isinstance(payload, dict) else "") or ""
+        prompt = prompt or prompt_of(record)
+        own, given = titles_of(record)
+        named, title = own or named, given or title
+      if seen >= END_BYTES and cwd and (late_named or late_title or named or title or prompt):
+        break
+  return late_named or named or late_title or title or prompt, cwd
 
 
 def prompt_of(record):
@@ -120,27 +147,17 @@ def prompt_of(record):
 
 def describe(entry, threads):
   """Adds a session's title and folder to its index entry."""
-  title = prompt = cwd = ""
+  title = cwd = ""
   thread = threads.get(entry["id"])
   if entry["agent"] == "codex" and thread:
     title = thread.get("name") or thread.get("title") or thread.get("preview")
     cwd = thread.get("cwd")
   else:
-    named = ""
     try:
-      for record in records(entry["path"]):
-        payload = record.get("payload")
-        if not cwd:
-          cwd = record.get("cwd") or (payload.get("cwd") if isinstance(payload, dict) else "") or ""
-        prompt = prompt or prompt_of(record)
-        named = record.get("customTitle") or named
-        if record.get("type") == "session_info":
-          named = record.get("name") or named
-        title = record.get("aiTitle") or title
+      title, cwd = summary(entry["path"])
     except OSError:
       pass
-    title = named or title
-  return {"id": entry["id"], "agent": entry["agent"], "title": clean(title or prompt), "cwd": str(cwd or ""),
+  return {"id": entry["id"], "agent": entry["agent"], "title": clean(title), "cwd": str(cwd or ""),
           "updated": int(entry["updated"] * 1000), "snippet": "", "focus": ""}
 
 
@@ -229,6 +246,7 @@ def search(query, here):
 
 def parse_read(output):
   messages = []
+  cut = fields(output.split("\n", 1)[0])[0].get("cut", "none") != "none"
   for line in output.split("\n"):
     if line.startswith("message "):
       atoms, _ = fields(line)
@@ -236,10 +254,11 @@ def parse_read(output):
     # Every line of a message starts with a bar, so none can pass for a header.
     elif line.startswith("|") and messages:
       messages[-1]["text"].append(line[2:])
+      # The header counts only whole messages left out, not a part of one.
+      cut = cut or OMITTED.fullmatch(line[2:]) is not None
   for message in messages:
-    message["text"] = "\n".join(message["text"]).strip()[:MESSAGE_CHARS]
-  header = fields(output.split("\n", 1)[0])[0]
-  return {"messages": [message for message in messages if message["text"]], "cut": header.get("cut", "none") != "none"}
+    message["text"] = "\n".join(message["text"]).strip()
+  return {"messages": [message for message in messages if message["text"]], "cut": cut}
 
 
 def read(id, focus):
