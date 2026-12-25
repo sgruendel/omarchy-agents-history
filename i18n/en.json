@@ -6,6 +6,8 @@
   "scope.tooltip": "Show every session, or only those from the folder of the terminal in use (Left/Right)",
   "empty.sessions": "No sessions yet",
   "empty.search": "No sessions match",
+  "empty.here": "No sessions from this folder",
+  "empty.folder": "Can't tell which folder is in use",
   "hint.list": "Enter read  ·  Ctrl+Enter resume  ·  Left/Right folder",
   "hint.transcript": "Enter resume  ·  Esc back",
   "transcript.you": "You",

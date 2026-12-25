@@ -8,6 +8,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 home = tempfile.TemporaryDirectory()
 os.environ["HOME"] = home.name
@@ -80,6 +81,39 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual(history.summary(str(Path(home.name, file))), (history.clean(long), "/long"))
     session(file, prompt, {"aiTitle": "Early"}, reply, {"aiTitle": "Late"})
     self.assertEqual(history.summary(str(Path(home.name, file))), ("Late", "/long"))
+
+  def test_folder_in_herdr(self):
+    def terminal(pane, name):
+      return {"terminals": [{"pane": pane, "terminal": name}]}
+    answers = {
+      ("hyprctl", "activewindow", "-j"): {"class": "herdr-app"},
+      ("herdr-app", "status"): {"focused_pane": "p2"},
+      ("herdr-app", "ls"): {"spaces": [{"tabs": [terminal("p1", "t1")]}, {"tabs": [terminal("p2", "t2"), terminal("p3", "box/t2")]}]},
+      ("hc", "get", "t2", "--json"): {"cwd": "/start", "foreground": {"cwd": "/work"}},
+    }
+    with mock.patch.object(history, "ask", lambda *command: answers.get(command, {})):
+      self.assertEqual(history.folder_in_use(), "/work")
+      answers["hc", "get", "t2", "--json"] = {"cwd": "/start", "foreground": None}
+      self.assertEqual(history.folder_in_use(), "/start")
+      answers["herdr-app", "status"] = {"focused_pane": "p3"}
+      self.assertEqual(history.folder_in_use(), "")
+      answers["herdr-app", "status"] = {}
+      self.assertEqual(history.folder_in_use(), "")
+
+  def test_unknown_folder_looks_at_no_sessions(self):
+    with (mock.patch.object(history, "folder_in_use", lambda: ""),
+          mock.patch.object(history, "session_index", side_effect=AssertionError),
+          mock.patch.object(history, "claude_history", side_effect=AssertionError)):
+      self.assertEqual(history.recent(True), {"sessions": [], "folder": ""})
+      self.assertEqual(history.search("word", True), {"sessions": [], "folder": ""})
+
+  def test_within_a_folder(self):
+    def kept(folder):
+      paths = ("/work", "/work/sub", "/workshop", home.name, home.name + "/sub")
+      return [path for path in paths if history.within(folder)({"cwd": path})]
+    self.assertEqual(kept("/work"), ["/work", "/work/sub"])
+    self.assertEqual(kept(home.name), [home.name])
+    self.assertEqual(len(kept(None)), 5)
 
   def test_sessions(self):
     pi = "01a2ad20-2733-77e2-a089-ec3e17cc767a"

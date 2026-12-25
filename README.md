@@ -35,6 +35,9 @@ Click the icon, or bind a key to `omarchy-shell shell toggle sgruendel.agents-hi
 | Ctrl+Enter | Resume | Resume |
 | Esc | Clear the search, then close | Back to the list |
 
+The folder comes from the focused terminal window, or from the focused pane in [Herdr](https://herdr.dev). Its subfolders
+count too, except below your home folder. The button beside the search shows which folder it is.
+
 Resuming opens the agent in a terminal window, in the folder the session ran in. A search opens the transcript at the
 message it found. Point at a message to copy it.
 

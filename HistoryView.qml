@@ -44,6 +44,18 @@ FocusScope {
 
   function folderName(path) { return path === Quickshell.env("HOME") ? "~" : path.split("/").pop() }
 
+  function scopeName() {
+    if (!widget.here) return strings.t("scope.all")
+    var name = folderName(widget.folder)
+    return name === "" ? strings.t("scope.here") : name.length > 32 ? name.slice(0, 31) + "…" : name
+  }
+
+  function emptyText() {
+    if (widget.here && widget.folder === "" && !widget.stale) return strings.t("empty.folder")
+    if (widget.query !== "") return strings.t("empty.search")
+    return strings.t(widget.here ? "empty.here" : "empty.sessions")
+  }
+
   function problemText(problem) {
     if (!problem) return ""
     if (problem.error === "folder") return strings.t("error.folder").arg(shortPath(problem.detail || ""))
@@ -161,7 +173,7 @@ FocusScope {
         id: scope
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        text: view.strings.t(view.widget.here ? "scope.here" : "scope.all")
+        text: view.scopeName()
         tooltipText: view.strings.t("scope.tooltip")
         foreground: view.ink
         selected: view.widget.here
@@ -281,7 +293,7 @@ FocusScope {
     PlainText {
       anchors.centerIn: list
       visible: list.visible && view.widget.loaded && !view.widget.problem && view.widget.sessions.length === 0
-      text: view.strings.t(view.widget.query === "" ? "empty.sessions" : "empty.search")
+      text: view.emptyText()
       color: view.faint
     }
 

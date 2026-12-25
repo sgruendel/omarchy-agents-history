@@ -17,6 +17,8 @@ BarWidget {
 
   property string query: ""
   property bool here: false
+  // The folder "here" turned out to be, empty when it could not be told.
+  property string folder: ""
   property var sessions: []
   property int selected: 0
   property bool loaded: false
@@ -73,6 +75,7 @@ BarWidget {
   function setHere(value) {
     if (here === value) return
     here = value
+    folder = ""
     stale = true
     pending = ""
     refresh()
@@ -142,6 +145,7 @@ BarWidget {
     onAnswered: function(answer) {
       root.loaded = true
       root.problem = answer.error ? answer : null
+      root.folder = answer.folder || ""
       var before = root.sessions[root.selected]
       root.sessions = answer.sessions || []
       var question = JSON.stringify(list.command)

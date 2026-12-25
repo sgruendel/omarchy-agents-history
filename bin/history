@@ -6,7 +6,7 @@
   history read <id> [mN]               a transcript, around message N
   history open <id>                    resume a session in a terminal window
 
-"here" keeps to the folder of the terminal in use.
+"here" keeps to the folder of the terminal in use, and names it in the answer.
 
 claude-history does the searching and the reading. What its command line
 leaves out (which agent a session belongs to, its folder, its age) and the
@@ -161,12 +161,48 @@ def describe(entry, threads):
           "updated": int(entry["updated"] * 1000), "snippet": "", "focus": ""}
 
 
-def folder_filter(here):
-  if not here:
+def ask(*command):
+  """What a program answers in JSON, or an empty answer."""
+  try:
+    answer = json.loads(subprocess.run(command, capture_output=True, text=True, timeout=2).stdout)
+  except (OSError, subprocess.SubprocessError, ValueError):
+    return {}
+  return answer if isinstance(answer, dict) else {}
+
+
+def herdr_folder():
+  """The folder of Herdr's focused terminal, which only Herdr knows: its programs run in herdr-core."""
+  pane = ask("herdr-app", "status").get("focused_pane")
+  for space in ask("herdr-app", "ls").get("spaces", []) if pane else []:
+    for tab in space.get("tabs", []):
+      for terminal in tab.get("terminals", []):
+        name = terminal.get("terminal") or "/"
+        # Another machine's terminal is named machine/t7; its folder is not here.
+        if terminal.get("pane") == pane and "/" not in name:
+          found = ask("hc", "get", name, "--json")
+          # Its own folder is where it started; what runs in it may have moved on.
+          return (found.get("foreground") or {}).get("cwd") or found.get("cwd") or ""
+  return ""
+
+
+def folder_in_use():
+  """The folder of the terminal in use, empty when it cannot be told."""
+  if ask("hyprctl", "activewindow", "-j").get("class") == "herdr-app":
+    return herdr_folder()
+  return subprocess.run(["omarchy-cmd-terminal-cwd"], capture_output=True, text=True).stdout.strip()
+
+
+def within(folder):
+  """Whether a session ran in a folder or below it; any session when it is None."""
+  if folder is None:
     return lambda item: True
-  found = subprocess.run(["omarchy-cmd-terminal-cwd"], capture_output=True, text=True)
-  folder = found.stdout.strip() or str(HOME)
-  return lambda item: item["cwd"] == folder or item["cwd"].startswith(folder.rstrip("/") + "/")
+  # Nearly everything is below home, so home means only itself.
+  below = folder.rstrip("/") + "/"
+  return lambda item: item["cwd"] == folder or folder != str(HOME) and item["cwd"].startswith(below)
+
+
+def answer_in(folder, sessions):
+  return {"sessions": sessions} if folder is None else {"sessions": sessions, "folder": folder}
 
 
 def started_by_hand(entry, threads):
@@ -176,8 +212,10 @@ def started_by_hand(entry, threads):
 
 
 def recent(here):
-  threads = codex_threads()
-  wanted = folder_filter(here)
+  folder = folder_in_use() if here else None
+  if folder == "":
+    return answer_in(folder, [])
+  threads, wanted = codex_threads(), within(folder)
   sessions = []
   for entry in sorted(session_index().values(), key=lambda entry: entry["updated"], reverse=True):
     if not started_by_hand(entry, threads):
@@ -188,7 +226,7 @@ def recent(here):
       sessions.append(item)
       if len(sessions) == LIMIT:
         break
-  return {"sessions": sessions}
+  return answer_in(folder, sessions)
 
 
 def claude_history(*args):
@@ -228,10 +266,13 @@ def parse_search(output, query):
 
 
 def search(query, here):
+  folder = folder_in_use() if here else None
+  if folder == "":
+    return answer_in(folder, [])
   # Narrowing to a folder happens after the ranking, so ask for more then.
   output = claude_history("search", "--mode", "lexical", "--all", "--hits-per-conv", "1", "--no-budget",
                           "--top", str(LIMIT * 5 if here else LIMIT), "--", query)
-  index, threads, wanted = session_index(), codex_threads(), folder_filter(here)
+  index, threads, wanted = session_index(), codex_threads(), within(folder)
   sessions = []
   for hit in parse_search(output, query):
     entry = index.get(hit["id"])
@@ -241,7 +282,7 @@ def search(query, here):
     item.update(title=item["title"] or hit["title"], snippet=hit["snippet"], focus=hit["focus"])
     if wanted(item):
       sessions.append(item)
-  return {"sessions": sessions[:LIMIT]}
+  return answer_in(folder, sessions[:LIMIT])
 
 
 def parse_read(output):
