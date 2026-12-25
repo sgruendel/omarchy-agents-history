@@ -7,9 +7,8 @@
 An [Omarchy](https://omarchy.org) bar plugin to search, read, and resume past coding agent sessions: Claude Code, Codex,
 Pi, and OMP in one list.
 
-Searching and reading transcripts is done by [claude-history](https://github.com/raine/claude-history), through its
-command line. The panel itself is ordinary Omarchy QML, so it follows the theme, and nothing but Omarchy's own code runs
-inside the shell.
+The plugin's QML panel runs inside the Omarchy shell and follows your theme. A separate Python process lists recent
+sessions and calls [claude-history](https://github.com/raine/claude-history) to search and read transcripts.
 
 ## Install
 
@@ -43,9 +42,12 @@ The panel's width and height are settings of the bar widget.
 
 ## What it reads
 
-Session files are only read, never changed: `~/.claude/projects`, `~/.codex/sessions` and Codex's `state_*.sqlite`,
-`~/.pi/agent/sessions`, and `~/.omp/agent/sessions`. claude-history keeps its index in `~/.cache/claude-history`. The
-plugin runs nothing while the panel is closed and sends nothing anywhere.
+By default, the plugin reads session files in `~/.claude/projects`, `~/.codex/sessions`, `~/.codex/archived_sessions`,
+`~/.pi/agent/sessions`, and `~/.omp/agent/sessions`, along with Codex's `~/.codex/state_*.sqlite` database.
+It leaves these files unchanged. claude-history keeps its index in `~/.cache/claude-history`.
+
+Searches and transcript reads run locally. The plugin doesn't poll for new sessions while the panel is closed,
+but pending requests can finish after you close it. Choosing **Install** downloads claude-history from GitHub.
 
 ## Remove
 
