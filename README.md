@@ -14,8 +14,11 @@ sessions and calls [claude-history](https://github.com/raine/claude-history) to 
 
 ```bash
 omarchy plugin add https://github.com/sgruendel/omarchy-agents-history.git
-omarchy bar put sgruendel.agents-history --section right
+omarchy bar put sgruendel.agents-history --section tray
 ```
+
+The icon sits in the tray's drawer: hover over the tray at the right of the bar to see it. To keep it always in view,
+drag it onto the bar, or run `omarchy bar move sgruendel.agents-history --section right`.
 
 The list of recent sessions works right away. Searching and reading need claude-history: the panel offers to install it
 when it is missing. That runs `bin/setup` in a terminal, which downloads claude-history 0.1.83 from its GitHub release,

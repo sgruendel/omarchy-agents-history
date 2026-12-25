@@ -13,7 +13,7 @@
     "description": "Search, read, and resume past Claude Code, Codex, Pi, and OMP sessions",
     "category": "AI",
     "allowMultiple": false,
-    "defaultSection": "right",
+    "defaultSection": "tray",
     "defaults": { "width": 760, "height": 600 },
     "schema": [
       { "key": "width", "type": "integer", "label": "Panel width", "min": 400, "max": 2400, "step": 20, "defaultValue": 760 },
