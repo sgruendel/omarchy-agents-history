@@ -3,6 +3,7 @@
 
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -76,11 +77,11 @@ class HistoryTest(unittest.TestCase):
     reply = {"type": "assistant", "cwd": "/long", "message": {"role": "assistant", "content": long}}
     file = "long.jsonl"
     session(file, prompt)
-    self.assertEqual(history.summary(str(Path(home.name, file))), (history.clean(long), "/long"))
+    self.assertEqual(history.summary(str(Path(home.name, file))), (history.clean(long), "/long", None))
     session(file, {"type": "snapshot", "data": long}, prompt, reply)
-    self.assertEqual(history.summary(str(Path(home.name, file))), (history.clean(long), "/long"))
+    self.assertEqual(history.summary(str(Path(home.name, file))), (history.clean(long), "/long", None))
     session(file, prompt, {"aiTitle": "Early"}, reply, {"aiTitle": "Late"})
-    self.assertEqual(history.summary(str(Path(home.name, file))), ("Late", "/long"))
+    self.assertEqual(history.summary(str(Path(home.name, file))), ("Late", "/long", None))
 
   def test_folder_in_herdr(self):
     def terminal(pane, name):
@@ -114,6 +115,44 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual(kept("/work"), ["/work", "/work/sub"])
     self.assertEqual(kept(home.name), [home.name])
     self.assertEqual(len(kept(None)), 5)
+
+  def test_order_is_by_last_message(self):
+    def said(minute, text="word"):
+      return {"type": "user", "cwd": "/order", "timestamp": f"2026-12-25T10:{minute}:00.000Z", "message": {"role": "user", "content": text}}
+    # Files touched in the opposite order of their last messages, and before them.
+    for number, minute, after in ((1, 10, "x" * 200_000), (2, 30, ""), (3, 20, "")):
+      file = f".claude/projects/-order/{number}{ID[1:]}.jsonl"
+      session(file, said(minute), {"type": "system", "timestamp": "2026-12-25T11:00:00.000Z", "content": after})
+      os.utime(Path(home.name, file), (1_798_192_200 - number,) * 2)
+    def listed():
+      return [item["id"][0] for item in history.recent(False)["sessions"] if item["cwd"] == "/order"]
+    self.assertEqual(listed(), ["2", "3", "1"])
+    with mock.patch.object(history, "LIMIT", 1):
+      self.assertEqual(listed(), ["2"])
+    for number in (1, 2, 3):
+      Path(home.name, f".claude/projects/-order/{number}{ID[1:]}.jsonl").unlink()
+
+  def test_lines_from_the_end(self):
+    text = b"first\n\n" + b"long" * 50 + b"\nlast\n"
+    for size in (1, 7, 64, 1000):
+      with mock.patch.object(history, "END_BYTES", size):
+        self.assertEqual(list(history.lines_from_end(io.BytesIO(text))), text.split(b"\n")[::-1])
+
+  def test_codex_time_is_of_the_last_message(self):
+    codex = "01a2ad20-2733-77e2-a089-ec3e17cc7000"
+    file = f".codex/sessions/2026/12/25/rollout-2026-12-25T09-00-00-{codex}.jsonl"
+    def record(kind, minute, **payload):
+      return {"type": kind, "timestamp": f"2026-12-25T09:{minute}:00.000Z", "payload": payload}
+    session(file, record("response_item", 10, type="message", role="user", content=[{"type": "input_text", "text": "# AGENTS.md instructions"}]),
+            record("response_item", 10, type="message", role="user", content=[{"type": "input_text", "text": "Typed"}]),
+            record("response_item", 11, type="message", role="assistant"),
+            record("response_item", 12, type="message", role="developer"), record("event_msg", 50, type="thread_settings_applied"))
+    entry = {"id": codex, "agent": "codex", "path": str(Path(home.name, file)), "updated": 2_000_000_000}
+    threads = {codex: {"title": "Codex", "cwd": "/codex", "updated_at_ms": 5, "recency_at_ms": 7000}}
+    self.assertEqual(history.describe(entry, threads)["updated"], 1_798_189_860_000)
+    self.assertEqual(history.describe(entry | {"path": entry["path"] + ".zst"}, threads)["updated"], 7000)
+    self.assertEqual(history.describe(entry, {})["title"], "Typed")
+    Path(home.name, file).unlink()
 
   def test_sessions(self):
     pi = "01a2ad20-2733-77e2-a089-ec3e17cc767a"

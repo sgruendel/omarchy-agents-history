@@ -20,6 +20,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -29,6 +30,7 @@ CODEX = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 LIMIT = 60
 END_BYTES = 64 * 1024
+DAY = 24 * 60 * 60 * 1000
 READ_CHARS = 150_000
 OMITTED = re.compile(r"\[omitted chars=\d+\.\.\d+; use --lines or --match\]")
 
@@ -101,17 +103,60 @@ def titles_of(record):
   return named or "", record.get("aiTitle") or ""
 
 
-def summary(path):
-  """A session file's title and folder, from its two ends."""
+def said_at(record):
+  """When a message was written, None for any other record."""
+  payload = record.get("payload")
+  if record.get("type") == "response_item" and isinstance(payload, dict):
+    message = payload.get("type") == "message" and payload.get("role") in ("user", "assistant")
+  else:
+    message = record.get("type") in ("user", "assistant", "message")
+  try:
+    return datetime.fromisoformat(record["timestamp"]).timestamp() if message else None
+  except (KeyError, TypeError, ValueError):
+    return None
+
+
+def lines_from_end(file):
+  """The lines of a file, last to first, holding no more than a chunk and a line."""
+  position = file.seek(0, os.SEEK_END)
+  # The pieces of a line that starts in an earlier chunk, last to first.
+  pieces = []
+  while position:
+    size = min(END_BYTES, position)
+    position -= size
+    file.seek(position)
+    first, *lines = file.read(size).split(b"\n")
+    if lines:
+      yield lines.pop() + b"".join(reversed(pieces))
+      yield from reversed(lines)
+      pieces = []
+    pieces.append(first)
+  yield b"".join(reversed(pieces))
+
+
+def last_said(path):
+  """When a session's last message was written, None when that cannot be read."""
   if not path.endswith(".jsonl"):
-    return "", ""
-  named = title = prompt = cwd = ""
+    return None
   with open(path, "rb") as file:
-    size = os.fstat(file.fileno()).st_size
-    file.seek(max(0, size - END_BYTES))
-    for record in records(file.read().split(b"\n")):
-      own, given = titles_of(record)
-      named, title = own or named, given or title
+    return next(filter(None, map(said_at, records(lines_from_end(file)))), None)
+
+
+def summary(path):
+  """A session file's title, folder, and last message's time, from its two ends."""
+  if not path.endswith(".jsonl"):
+    return "", "", None
+  named = title = prompt = cwd = ""
+  said = None
+  with open(path, "rb") as file:
+    seen = 0
+    for line in lines_from_end(file):
+      seen += len(line)
+      for record in records([line]):
+        own, given = titles_of(record)
+        named, title, said = named or own, title or given, said or said_at(record)
+      if seen >= END_BYTES and said:
+        break
     late_named, late_title = named, title
     # A single record can be longer than an end, so the start is read by whole
     # records, and on for as long as the folder or any title is missing.
@@ -128,7 +173,7 @@ def summary(path):
         named, title = own or named, given or title
       if seen >= END_BYTES and cwd and (late_named or late_title or named or title or prompt):
         break
-  return late_named or named or late_title or title or prompt, cwd
+  return late_named or named or late_title or title or prompt, cwd, said
 
 
 def prompt_of(record):
@@ -136,29 +181,38 @@ def prompt_of(record):
   if isinstance(payload, dict) and payload.get("type") == "user_message":
     return clean(payload.get("message"))
   message = record.get("message")
+  if isinstance(payload, dict) and payload.get("type") == "message":
+    message = payload
   if not isinstance(message, dict) or message.get("role") != "user" or record.get("isMeta") or record.get("isSidechain"):
     return ""
   content = message.get("content")
   if isinstance(content, list):
-    content = " ".join(str(part.get("text", "")) for part in content if isinstance(part, dict) and part.get("type") == "text")
-  # Commands and injected context arrive as tagged text, not something typed.
-  return "" if not isinstance(content, str) or content.lstrip().startswith("<") else clean(content)
+    content = " ".join(str(part.get("text", "")) for part in content if isinstance(part, dict) and part.get("type") in ("text", "input_text"))
+  # Commands and injected context arrive as tagged text or AGENTS.md, not something typed.
+  return "" if not isinstance(content, str) or content.lstrip().startswith(("<", "# AGENTS.md")) else clean(content)
 
 
 def describe(entry, threads):
-  """Adds a session's title and folder to its index entry."""
-  title = cwd = ""
+  """Adds a session's title and folder to its index entry, and when it was last used."""
+  title, cwd, said = "", "", None
   thread = threads.get(entry["id"])
   if entry["agent"] == "codex" and thread:
     title = thread.get("name") or thread.get("title") or thread.get("preview")
     cwd = thread.get("cwd")
+    try:
+      said = last_said(entry["path"])
+    except OSError:
+      pass
+    # When its last turn began. Its updated_at moves without a message, as the file does.
+    said = said or (thread.get("recency_at_ms") or 0) / 1000
   else:
     try:
-      title, cwd = summary(entry["path"])
+      title, cwd, said = summary(entry["path"])
     except OSError:
       pass
   return {"id": entry["id"], "agent": entry["agent"], "title": clean(title), "cwd": str(cwd or ""),
-          "updated": int(entry["updated"] * 1000), "snippet": "", "focus": ""}
+          # The files of idle sessions change too, long after the last message.
+          "updated": int((said or entry["updated"]) * 1000), "snippet": "", "focus": ""}
 
 
 def ask(*command):
@@ -218,14 +272,16 @@ def recent(here):
   threads, wanted = codex_threads(), within(folder)
   sessions = []
   for entry in sorted(session_index().values(), key=lambda entry: entry["updated"], reverse=True):
+    # A message is hardly newer than its file, so much older files cannot change
+    # a full list. The day allows for clocks that disagree.
+    if len(sessions) == LIMIT and entry["updated"] * 1000 + DAY < sessions[-1]["updated"]:
+      break
     if not started_by_hand(entry, threads):
       continue
     item = describe(entry, threads)
     # A session without a prompt has nothing to go back to.
     if item["title"] and wanted(item):
-      sessions.append(item)
-      if len(sessions) == LIMIT:
-        break
+      sessions = sorted([*sessions, item], key=lambda item: item["updated"], reverse=True)[:LIMIT]
   return answer_in(folder, sessions)
 
 
