@@ -1,12 +1,33 @@
 #!/bin/bash
 
-# Installs claude-history with its own installer: the AUR package is too old to
-# read Codex sessions.
+# Installs the claude-history release this plugin is tested with, checked against
+# the checksum below. The AUR package is too old to read Codex sessions.
 
 set -euo pipefail
 
-installer=$(mktemp)
-trap 'rm -f "$installer"' EXIT
-curl -fsSL --proto '=https' --max-time 60 -o "$installer" \
-  https://raw.githubusercontent.com/raine/claude-history/main/scripts/install.sh
-CLAUDE_HISTORY_INSTALL_DIR="$HOME/.local/bin" bash "$installer"
+version=0.1.83
+checksum=6789404700721c15770f616e479251ccfff7c5b8283ae925155007f43c9411da
+target="$HOME/.local/bin"
+
+if [[ $(uname -m) != x86_64 ]]; then
+  echo "claude-history has no prebuilt program for $(uname -m). Build it with:" >&2
+  echo "  cargo install claude-history --version $version --locked" >&2
+  exit 1
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+echo "Downloading claude-history $version..."
+curl -fsSL --proto '=https' --retry 3 --connect-timeout 10 --max-time 120 -o "$work/release.tar.gz" \
+  "https://github.com/raine/claude-history/releases/download/v$version/claude-history-linux-amd64.tar.gz"
+if ! sha256sum --check --status <<< "$checksum  $work/release.tar.gz"; then
+  echo "The download does not match its checksum. Nothing was installed." >&2
+  exit 1
+fi
+
+# Only the program: the library beside it is for semantic search, unused here.
+tar -xzf "$work/release.tar.gz" -C "$work" ./claude-history
+mkdir -p "$target"
+install -m 755 "$work/claude-history" "$target/claude-history"
+echo "Installed $("$target/claude-history" --version) in $target"

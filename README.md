@@ -2,6 +2,8 @@
 
 [![Test](https://github.com/sgruendel/omarchy-agents-history/actions/workflows/test.yaml/badge.svg)](https://github.com/sgruendel/omarchy-agents-history/actions/workflows/test.yaml)
 
+![Agents History panel listing recent agent sessions under the Omarchy bar](preview.png)
+
 An [Omarchy](https://omarchy.org) bar plugin to search, read, and resume past coding agent sessions: Claude Code, Codex,
 Pi, and OMP in one list.
 
@@ -17,9 +19,9 @@ omarchy bar put sgruendel.agents-history --section right
 ```
 
 The list of recent sessions works right away. Searching and reading need claude-history: the panel offers to install it
-when it is missing. That runs `bin/setup` in a terminal, which downloads and runs claude-history's own installer from
-GitHub and puts the program in `~/.local/bin`. The prebuilt program is x86_64 only; on ARM, build it with
-`cargo install --git https://github.com/raine/claude-history`.
+when it is missing. That runs `bin/setup` in a terminal, which downloads claude-history 0.1.83 from its GitHub release,
+checks it against a fixed checksum, and puts the program in `~/.local/bin`. The prebuilt program is x86_64 only; on ARM,
+build it with `cargo install claude-history --version 0.1.83 --locked`.
 
 ## Use
 
