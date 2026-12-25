@@ -41,6 +41,8 @@ count too, except below your home folder. The button beside the search shows whi
 Resuming opens the agent in a terminal window, in the folder the session ran in. A search opens the transcript at the
 message it found. Point at a message to copy it.
 
+Claude and Codex sessions started in [T3 Code](https://t3.codes) are listed too; resuming them opens a terminal.
+
 The panel's width and height are settings of the bar widget.
 
 ## What it reads
