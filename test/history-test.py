@@ -1,0 +1,78 @@
+#!/usr/bin/python3
+"""Checks bin/history against output recorded from claude-history 0.1.83."""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+home = tempfile.TemporaryDirectory()
+os.environ["HOME"] = home.name
+for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+  os.environ.pop(name, None)
+
+path = str(Path(__file__).parent.parent / "bin/history")
+loader = importlib.machinery.SourceFileLoader("history", path)
+history = importlib.util.module_from_spec(importlib.util.spec_from_loader("history", loader))
+loader.exec_module(history)
+
+ID = "080ecde9-904b-52fc-ad24-786ddfd0cacb"
+SEARCH = f"""protocol agent-search mode=lexical cut=none chars=none policy=per-hit groups=1 hits=1
+query text=websocket hits=1
+groups count=1
+conversation rank=1 project=pr_2a uuid={ID} ref=ch_84 score=4.017544 hits=1 total=1 | Why a | b = c?
+hit project=pr_2a uuid={ID} ref=ch_84 anchors=ma_1f source=lexical score=4.0 focus=m3..m4 | the websocket | loops
+read ref=ch_84:m2..m4 focus=m3..m4 tools=false
+"""
+READ = f"""protocol agent-read cut=budget chars=6000 policy=text omit=none
+conversation project=pr_2a uuid={ID} ref=ch_84
+message m1 role=user line=1 anchor=ma_1f
+| First
+|
+| message m9 role=assistant line=9
+message m2 role=assistant line=2 anchor=ma_f6
+| | a | table |
+"""
+
+
+def session(relative, *records):
+  file = Path(home.name, relative)
+  file.parent.mkdir(parents=True, exist_ok=True)
+  file.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+
+class HistoryTest(unittest.TestCase):
+  def test_search_output(self):
+    self.assertEqual(history.parse_search(SEARCH, "websocket"),
+                     [{"id": ID, "title": "Why a | b = c?", "snippet": "the websocket | loops", "focus": "m3"}])
+
+  def test_snippet_starts_near_the_match(self):
+    self.assertIn("needle", history.around("word " * 80 + "needle here", "needle")[:60])
+
+  def test_message_text_cannot_pass_for_a_header(self):
+    answer = history.parse_read(READ)
+    self.assertTrue(answer["cut"])
+    self.assertEqual([(message["id"], message["text"]) for message in answer["messages"]],
+                     [("m1", "First\n\nmessage m9 role=assistant line=9"), ("m2", "| a | table |")])
+
+  def test_sessions(self):
+    pi = "01a2ad20-2733-77e2-a089-ec3e17cc767a"
+    session(f".claude/projects/-gone/{ID}.jsonl",
+            {"type": "user", "cwd": "/gone", "isMeta": True, "message": {"role": "user", "content": "injected"}},
+            {"type": "user", "cwd": "/gone", "message": {"role": "user", "content": "<command-name>/clear</command-name>"}},
+            {"type": "user", "cwd": "/gone", "message": {"role": "user", "content": [{"type": "text", "text": "Typed\nprompt"}]}})
+    session(f".pi/agent/sessions/--x--/2026-12-25T09-00-00_{pi}.jsonl",
+            {"type": "session", "id": pi, "cwd": home.name},
+            {"type": "message", "message": {"role": "user", "content": "Prompt"}},
+            {"type": "session_info", "name": "Named"})
+    found = {item["agent"]: (item["title"], item["cwd"]) for item in history.recent(False)["sessions"]}
+    self.assertEqual(found, {"claude": ("Typed prompt", "/gone"), "pi": ("Named", home.name)})
+    self.assertEqual(history.open_session(ID), {"error": "folder", "detail": "/gone"})
+    self.assertEqual(history.open_session("--help"), {"error": "gone"})
+    self.assertEqual(history.resume_command(history.session_index()[pi])[:2], ["pi", "--session"])
+
+
+unittest.main()

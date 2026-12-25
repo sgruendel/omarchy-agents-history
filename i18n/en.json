@@ -1,0 +1,23 @@
+{
+  "tooltip": "Agents history",
+  "search": "Search past agent sessions",
+  "scope.all": "All folders",
+  "scope.here": "This folder",
+  "scope.tooltip": "Show every session, or only those from the folder of the terminal in use (Left/Right)",
+  "empty.sessions": "No sessions yet",
+  "empty.search": "No sessions match",
+  "hint.list": "Enter read  ·  Ctrl+Enter resume  ·  Left/Right folder",
+  "hint.transcript": "Enter resume  ·  Esc back",
+  "transcript.you": "You",
+  "transcript.cut": "Long session: only part of it is shown.",
+  "transcript.copy": "Copy message",
+  "back": "Back to the list",
+  "resume": "Resume",
+  "resume.tooltip": "Resume this session in a terminal window",
+  "error.failed": "Could not read the history: %1",
+  "error.folder": "This session's folder no longer exists: %1",
+  "error.gone": "This session no longer exists.",
+  "setup.title": "Searching needs claude-history",
+  "setup.body": "It indexes the sessions on this machine. Install downloads it from GitHub in a terminal.",
+  "setup.install": "Install"
+}

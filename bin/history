@@ -1,0 +1,295 @@
+#!/usr/bin/python3
+"""The panel's backend: past agent sessions as JSON.
+
+  history recent <all|here>            the newest sessions
+  history search <all|here> <query>    sessions whose transcript matches
+  history read <id> [mN]               a transcript, around message N
+  history open <id>                    resume a session in a terminal window
+
+"here" keeps to the folder of the terminal in use.
+
+claude-history does the searching and the reading. What its command line
+leaves out (which agent a session belongs to, its folder, its age) and the
+list without a query come from the session files themselves, read-only.
+"""
+
+import glob
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import unquote
+
+HOME = Path.home()
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
+CODEX = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+LIMIT = 60
+END_BYTES = 64 * 1024
+READ_CHARS = 150_000
+MESSAGE_CHARS = 20_000
+
+
+def clean(text, limit=300):
+  return " ".join(str(text or "").split())[:limit]
+
+
+def session_files():
+  """Every session file as (agent, path)."""
+  patterns = (
+    ("claude", CLAUDE / "projects/*/*.jsonl"),
+    ("codex", CODEX / "sessions/*/*/*/rollout-*.jsonl*"),
+    ("codex", CODEX / "archived_sessions/rollout-*.jsonl*"),
+    ("pi", HOME / ".pi/agent/sessions/*/*.jsonl"),
+    ("omp", HOME / ".omp/agent/sessions/*/*.jsonl"),
+  )
+  for agent, pattern in patterns:
+    for path in glob.iglob(str(pattern)):
+      yield agent, path
+
+
+def session_index():
+  """The file of each session id, the newest when there are several."""
+  found = {}
+  for agent, path in session_files():
+    ids = UUID.findall(os.path.basename(path))
+    if not ids:
+      continue
+    try:
+      updated = os.stat(path).st_mtime
+    except OSError:
+      continue
+    if ids[-1] not in found or found[ids[-1]]["updated"] < updated:
+      found[ids[-1]] = {"id": ids[-1], "agent": agent, "path": path, "updated": updated}
+  return found
+
+
+def codex_threads():
+  """What Codex itself knows of its threads: title, folder, and what started them."""
+  databases = sorted(CODEX.glob("state_*.sqlite"), key=lambda path: int(re.sub(r"\D", "", path.stem) or 0))
+  if not databases:
+    return {}
+  try:
+    connection = sqlite3.connect(databases[-1].as_uri() + "?mode=ro", uri=True, timeout=1)
+    connection.row_factory = sqlite3.Row
+    try:
+      return {row["id"]: dict(row) for row in connection.execute("select * from threads")}
+    finally:
+      connection.close()
+  except sqlite3.Error as error:
+    # Its private format: without it the list only loses titles.
+    print(f"codex: {error}", file=sys.stderr)
+    return {}
+
+
+def records(path):
+  """The JSON records at both ends of a session file, which hold its folder and titles."""
+  if not path.endswith(".jsonl"):
+    return
+  with open(path, "rb") as file:
+    chunk = file.read(END_BYTES)
+    size = os.fstat(file.fileno()).st_size
+    if size > END_BYTES:
+      file.seek(max(END_BYTES, size - END_BYTES))
+      chunk += b"\n" + file.read(END_BYTES)
+  for line in chunk.split(b"\n"):
+    try:
+      record = json.loads(line)
+    except ValueError:
+      continue
+    if isinstance(record, dict):
+      yield record
+
+
+def prompt_of(record):
+  payload = record.get("payload")
+  if isinstance(payload, dict) and payload.get("type") == "user_message":
+    return clean(payload.get("message"))
+  message = record.get("message")
+  if not isinstance(message, dict) or message.get("role") != "user" or record.get("isMeta") or record.get("isSidechain"):
+    return ""
+  content = message.get("content")
+  if isinstance(content, list):
+    content = " ".join(str(part.get("text", "")) for part in content if isinstance(part, dict) and part.get("type") == "text")
+  # Commands and injected context arrive as tagged text, not something typed.
+  return "" if not isinstance(content, str) or content.lstrip().startswith("<") else clean(content)
+
+
+def describe(entry, threads):
+  """Adds a session's title and folder to its index entry."""
+  title = prompt = cwd = ""
+  thread = threads.get(entry["id"])
+  if entry["agent"] == "codex" and thread:
+    title = thread.get("name") or thread.get("title") or thread.get("preview")
+    cwd = thread.get("cwd")
+  else:
+    named = ""
+    try:
+      for record in records(entry["path"]):
+        payload = record.get("payload")
+        if not cwd:
+          cwd = record.get("cwd") or (payload.get("cwd") if isinstance(payload, dict) else "") or ""
+        prompt = prompt or prompt_of(record)
+        named = record.get("customTitle") or named
+        if record.get("type") == "session_info":
+          named = record.get("name") or named
+        title = record.get("aiTitle") or title
+    except OSError:
+      pass
+    title = named or title
+  return {"id": entry["id"], "agent": entry["agent"], "title": clean(title or prompt), "cwd": str(cwd or ""),
+          "updated": int(entry["updated"] * 1000), "snippet": "", "focus": ""}
+
+
+def folder_filter(here):
+  if not here:
+    return lambda item: True
+  found = subprocess.run(["omarchy-cmd-terminal-cwd"], capture_output=True, text=True)
+  folder = found.stdout.strip() or str(HOME)
+  return lambda item: item["cwd"] == folder or item["cwd"].startswith(folder.rstrip("/") + "/")
+
+
+def started_by_hand(entry, threads):
+  # Codex keeps its subagents' and scripted runs beside the sessions.
+  thread = threads.get(entry["id"]) if entry["agent"] == "codex" else None
+  return not thread or (thread.get("source") in ("cli", "vscode") and not thread.get("archived"))
+
+
+def recent(here):
+  threads = codex_threads()
+  wanted = folder_filter(here)
+  sessions = []
+  for entry in sorted(session_index().values(), key=lambda entry: entry["updated"], reverse=True):
+    if not started_by_hand(entry, threads):
+      continue
+    item = describe(entry, threads)
+    # A session without a prompt has nothing to go back to.
+    if item["title"] and wanted(item):
+      sessions.append(item)
+      if len(sessions) == LIMIT:
+        break
+  return {"sessions": sessions}
+
+
+def claude_history(*args):
+  result = subprocess.run(["claude-history", "agent", *args], capture_output=True, text=True, errors="replace")
+  if result.returncode != 0:
+    detail = re.search(r"detail=(\S+)", result.stderr)
+    raise RuntimeError(unquote(detail[1]) if detail else clean(result.stderr) or f"claude-history exited with {result.returncode}")
+  return result.stdout
+
+
+def fields(line):
+  """The key=value atoms of a protocol line, and the text after its bar."""
+  head, _, text = line.partition(" | ")
+  return dict(atom.split("=", 1) for atom in head.split() if "=" in atom), text
+
+
+def around(text, query):
+  """The snippet from shortly before its first match, which a row would else cut off."""
+  text = clean(text, 1000)
+  words = [re.escape(word) for word in query.replace('"', " ").split()]
+  match = re.search("|".join(words), text, re.IGNORECASE) if words else None
+  if match is None or match.start() < 40:
+    return text[:300]
+  start = text.rfind(" ", 0, match.start() - 25) + 1
+  return "…" + text[start:start + 300]
+
+
+def parse_search(output, query):
+  found = []
+  for line in output.split("\n"):
+    atoms, text = fields(line)
+    if line.startswith("conversation rank="):
+      found.append({"id": atoms.get("uuid", ""), "title": clean(text), "snippet": "", "focus": ""})
+    elif line.startswith("hit ") and found and not found[-1]["snippet"]:
+      found[-1].update(snippet=around(text, query), focus=atoms.get("focus", "").split("..")[0])
+  return found
+
+
+def search(query, here):
+  # Narrowing to a folder happens after the ranking, so ask for more then.
+  output = claude_history("search", "--mode", "lexical", "--all", "--hits-per-conv", "1", "--no-budget",
+                          "--top", str(LIMIT * 5 if here else LIMIT), "--", query)
+  index, threads, wanted = session_index(), codex_threads(), folder_filter(here)
+  sessions = []
+  for hit in parse_search(output, query):
+    entry = index.get(hit["id"])
+    if entry is None:
+      continue
+    item = describe(entry, threads)
+    item.update(title=item["title"] or hit["title"], snippet=hit["snippet"], focus=hit["focus"])
+    if wanted(item):
+      sessions.append(item)
+  return {"sessions": sessions[:LIMIT]}
+
+
+def parse_read(output):
+  messages = []
+  for line in output.split("\n"):
+    if line.startswith("message "):
+      atoms, _ = fields(line)
+      messages.append({"id": line.split()[1], "role": atoms.get("role", ""), "text": []})
+    # Every line of a message starts with a bar, so none can pass for a header.
+    elif line.startswith("|") and messages:
+      messages[-1]["text"].append(line[2:])
+  for message in messages:
+    message["text"] = "\n".join(message["text"]).strip()[:MESSAGE_CHARS]
+  header = fields(output.split("\n", 1)[0])[0]
+  return {"messages": [message for message in messages if message["text"]], "cut": header.get("cut", "none") != "none"}
+
+
+def read(id, focus):
+  args = ["read", id, "--budget", str(READ_CHARS)]
+  if re.fullmatch(r"m\d+", focus):
+    args += ["--focus", focus]
+  return parse_read(claude_history(*args))
+
+
+def resume_command(entry):
+  return {
+    "claude": ["claude", "--resume", entry["id"]],
+    "codex": ["codex", "resume", entry["id"]],
+    "pi": ["pi", "--session", entry["path"]],
+    "omp": ["omp", "--resume", entry["path"]],
+  }[entry["agent"]]
+
+
+def open_session(id):
+  entry = session_index().get(id)
+  if entry is None:
+    return {"error": "gone"}
+  cwd = describe(entry, codex_threads())["cwd"]
+  # The agents look a session up by the folder it ran in.
+  if not os.path.isdir(cwd):
+    return {"error": "folder", "detail": cwd}
+  subprocess.Popen(["omarchy-launch-tui", "--app-id=org.omarchy.agent", *resume_command(entry)],
+                   cwd=cwd, env=dict(os.environ, PWD=cwd), start_new_session=True,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  return {"opened": True}
+
+
+def main(args):
+  match args:
+    case ["recent", scope]:
+      return recent(scope == "here")
+    case ["search", scope, query]:
+      return search(query, scope == "here")
+    case ["read", id, *focus]:
+      return read(id, "".join(focus))
+    case ["open", id]:
+      return open_session(id)
+  sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+  try:
+    answer = main(sys.argv[1:])
+  except FileNotFoundError as error:
+    answer = {"error": "missing" if error.filename == "claude-history" else "failed", "detail": str(error)}
+  except (OSError, RuntimeError) as error:
+    answer = {"error": "failed", "detail": clean(error)}
+  json.dump(answer, sys.stdout)

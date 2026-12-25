@@ -1,0 +1,41 @@
+# Agents History
+
+An [Omarchy](https://omarchy.org) bar plugin to search, read, and resume past coding agent sessions: Claude Code, Codex, Pi, and OMP in one list.
+
+Searching and reading transcripts is done by [claude-history](https://github.com/raine/claude-history), through its command line. The panel itself is ordinary Omarchy QML, so it follows the theme, and nothing but Omarchy's own code runs inside the shell.
+
+## Install
+
+```bash
+omarchy plugin add <git url of this repo>
+omarchy bar put sgruendel.agents-history --section right
+```
+
+The list of recent sessions works right away. Searching and reading need claude-history: the panel offers to install it when it is missing. That runs `bin/setup` in a terminal, which downloads and runs claude-history's own installer from GitHub and puts the program in `~/.local/bin`. The prebuilt program is x86_64 only; on ARM, build it with `cargo install --git https://github.com/raine/claude-history`.
+
+## Use
+
+Click the icon, or bind a key to `omarchy-shell shell toggle sgruendel.agents-history`.
+
+| Key | In the list | In a transcript |
+| --- | --- | --- |
+| Type | Search every transcript | |
+| Up / Down, Page Up / Page Down | Move | Scroll |
+| Left / Right | All folders, or only the folder of the terminal in use | |
+| Enter | Read | Resume |
+| Ctrl+Enter | Resume | Resume |
+| Esc | Clear the search, then close | Back to the list |
+
+Resuming opens the agent in a terminal window, in the folder the session ran in. A search opens the transcript at the message it found. Point at a message to copy it.
+
+The panel's width and height are settings of the bar widget.
+
+## What it reads
+
+Session files are only read, never changed: `~/.claude/projects`, `~/.codex/sessions` and Codex's `state_*.sqlite`, `~/.pi/agent/sessions`, and `~/.omp/agent/sessions`. claude-history keeps its index in `~/.cache/claude-history`. The plugin runs nothing while the panel is closed and sends nothing anywhere.
+
+## Test
+
+```bash
+test/history-test.py
+```

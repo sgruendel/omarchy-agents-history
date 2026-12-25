@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "sgruendel.agents-history",
+  "name": "Agents History",
+  "version": "0.2.0",
+  "author": "Stefan Gründel",
+  "license": "MIT",
+  "description": "Search, read, and resume past coding agent sessions from the bar",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Agents History",
+    "description": "Search, read, and resume past Claude Code, Codex, Pi, and OMP sessions",
+    "category": "AI",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": { "width": 760, "height": 600 },
+    "schema": [
+      { "key": "width", "type": "integer", "label": "Panel width", "min": 400, "max": 2400, "step": 20, "defaultValue": 760 },
+      { "key": "height", "type": "integer", "label": "Panel height", "min": 300, "max": 1600, "step": 20, "defaultValue": 600 }
+    ]
+  }
+}

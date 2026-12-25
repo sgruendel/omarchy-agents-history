@@ -1,0 +1,12 @@
+#!/bin/bash
+
+# Installs claude-history with its own installer: the AUR package is too old to
+# read Codex sessions.
+
+set -euo pipefail
+
+installer=$(mktemp)
+trap 'rm -f "$installer"' EXIT
+curl -fsSL --proto '=https' --max-time 60 -o "$installer" \
+  https://raw.githubusercontent.com/raine/claude-history/main/scripts/install.sh
+CLAUDE_HISTORY_INSTALL_DIR="$HOME/.local/bin" bash "$installer"
