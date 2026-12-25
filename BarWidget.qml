@@ -44,8 +44,11 @@ BarWidget {
     opened = true
     // Sessions, and the folder of the terminal in use, may have changed since.
     stale = true
-    // A transcript stays open where it was; the list catches up with what's new.
-    if (!reading) refresh()
+    // A transcript stays open where it was; the list catches up with what's new
+    // and starts from its top again.
+    if (reading) return
+    selected = -1
+    refresh()
   }
   function close() { opened = false; pending = "" }
   function toggle() { opened ? close() : open() }
@@ -147,13 +150,14 @@ BarWidget {
       root.problem = answer.error ? answer : null
       root.folder = answer.folder || ""
       var before = root.sessions[root.selected]
-      root.sessions = answer.sessions || []
+      var sessions = answer.sessions || []
       var question = JSON.stringify(list.command)
       var same = question === root.shown
       root.shown = question
       // The cursor stays on its session when the list refreshes around it.
-      var at = before ? root.sessions.findIndex(function(session) { return session.id === before.id }) : -1
+      var at = before ? sessions.findIndex(function(session) { return session.id === before.id }) : -1
       root.selected = (root.query === "" || same) && at > 0 ? at : 0
+      root.sessions = sessions
       // More was typed since this was asked: its own answer is still to come.
       if (typing.running) return
       root.stale = false
