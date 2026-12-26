@@ -6,7 +6,10 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -82,6 +85,42 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual(history.summary(str(Path(home.name, file))), (history.clean(long), "/long", None))
     session(file, prompt, {"aiTitle": "Early"}, reply, {"aiTitle": "Late"})
     self.assertEqual(history.summary(str(Path(home.name, file))), ("Late", "/long", None))
+
+  def test_capture(self):
+    def python(code, seconds=10):
+      return history.capture([sys.executable, "-c", code], seconds)
+    self.assertEqual(python("import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"), (3, "out\n", "err\n"))
+    self.assertEqual(python("import os; os.write(1, b'a\\xff')")[1], "a\ufffd")
+    # Neither silence, nor a steady trickle, nor closed pipes put off the deadline.
+    for code in ("import time; time.sleep(30)",
+                 "import time\nwhile True: print(1, flush=True); time.sleep(.01)",
+                 "import os, time; os.close(1); os.close(2); time.sleep(30)"):
+      started = time.monotonic()
+      with self.assertRaisesRegex(RuntimeError, "longer than 0.5 seconds"):
+        python(code, 0.5)
+      self.assertLess(time.monotonic() - started, 5)
+    for stream in ("stdout", "stderr"):
+      with self.assertRaisesRegex(RuntimeError, "more than"):
+        python(f"import sys\nwhile True: sys.{stream}.write('x' * 65536)")
+
+  def test_nothing_outlives_a_stopped_request(self):
+    # Programs whose own child would leave a mark a second from now.
+    def script(mark):
+      return f"#!/bin/sh\n(sleep 1; touch '{home.name}/{mark}') &\nsleep 30\n"
+    # Backend.qml's deadline ends bin/history itself, by SIGTERM.
+    program = Path(home.name, "tools/claude-history")
+    program.parent.mkdir()
+    program.write_text(script("ended"))
+    program.chmod(0o755)
+    request = subprocess.Popen([sys.executable, path, "read", ID], stdout=subprocess.DEVNULL,
+                               env=dict(os.environ, PATH=f"{program.parent}:{os.environ['PATH']}"))
+    time.sleep(0.5)
+    request.terminate()
+    self.assertNotEqual(request.wait(5), 0)
+    with self.assertRaisesRegex(RuntimeError, "longer than"):
+      history.capture(["sh", "-c", script("late")], 0.3)
+    time.sleep(1.2)
+    self.assertEqual([mark for mark in ("ended", "late") if Path(home.name, mark).exists()], [])
 
   def test_folder_in_herdr(self):
     def terminal(pane, name):

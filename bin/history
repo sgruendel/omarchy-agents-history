@@ -17,9 +17,12 @@ import glob
 import json
 import os
 import re
+import selectors
+import signal
 import sqlite3
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
@@ -32,6 +35,10 @@ LIMIT = 60
 END_BYTES = 64 * 1024
 DAY = 24 * 60 * 60 * 1000
 READ_CHARS = 150_000
+# Far more than any answer takes: claude-history's first search indexes every
+# session, and Backend.qml ends the whole request a little later.
+SECONDS = 45
+OUTPUT_BYTES = 4 * 1024 * 1024
 OMITTED = re.compile(r"\[omitted chars=\d+\.\.\d+; use --lines or --match\]")
 
 
@@ -215,11 +222,47 @@ def describe(entry, threads):
           "updated": int((said or entry["updated"]) * 1000), "snippet": "", "focus": ""}
 
 
+def capture(command, seconds):
+  """A program's exit code, output, and errors. One that takes too long or says too much is killed,
+  with whatever it started."""
+  deadline = time.monotonic() + seconds
+  late = RuntimeError(f"{command[0]} took longer than {seconds} seconds")
+  size = 0
+  with (subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         process_group=0) as process,
+        selectors.DefaultSelector() as pipes):
+    said = {process.stdout: bytearray(), process.stderr: bytearray()}
+    try:
+      for pipe in said:
+        pipes.register(pipe, selectors.EVENT_READ)
+      while pipes.get_map():
+        ready = pipes.select(max(0, deadline - time.monotonic()))
+        if time.monotonic() >= deadline:
+          raise late
+        for key, _ in ready:
+          chunk = os.read(key.fd, 64 * 1024)
+          if not chunk:
+            pipes.unregister(key.fileobj)
+          size += len(chunk)
+          if size > OUTPUT_BYTES:
+            raise RuntimeError(f"{command[0]} answered with more than {OUTPUT_BYTES} bytes")
+          said[key.fileobj] += chunk
+      process.wait(max(0, deadline - time.monotonic()))
+    except BaseException as error:
+      # Until it is waited for, its process id, and so its group's, stays taken.
+      if process.returncode is None:
+        os.killpg(process.pid, signal.SIGKILL)
+      if isinstance(error, subprocess.TimeoutExpired):
+        raise late from None
+      raise
+  return process.returncode, *(text.decode(errors="replace") for text in said.values())
+
+
 def ask(*command):
   """What a program answers in JSON, or an empty answer."""
   try:
-    answer = json.loads(subprocess.run(command, capture_output=True, text=True, timeout=2).stdout)
-  except (OSError, subprocess.SubprocessError, ValueError):
+    answer = json.loads(capture(command, 2)[1])
+  except (OSError, RuntimeError, ValueError):
     return {}
   return answer if isinstance(answer, dict) else {}
 
@@ -243,7 +286,10 @@ def folder_in_use():
   """The folder of the terminal in use, empty when it cannot be told."""
   if ask("hyprctl", "activewindow", "-j").get("class") == "herdr-app":
     return herdr_folder()
-  return subprocess.run(["omarchy-cmd-terminal-cwd"], capture_output=True, text=True).stdout.strip()
+  try:
+    return capture(["omarchy-cmd-terminal-cwd"], 2)[1].strip()
+  except RuntimeError:
+    return ""
 
 
 def within(folder):
@@ -286,11 +332,11 @@ def recent(here):
 
 
 def claude_history(*args):
-  result = subprocess.run(["claude-history", "agent", *args], capture_output=True, text=True, errors="replace")
-  if result.returncode != 0:
-    detail = re.search(r"detail=(\S+)", result.stderr)
-    raise RuntimeError(unquote(detail[1]) if detail else clean(result.stderr) or f"claude-history exited with {result.returncode}")
-  return result.stdout
+  code, output, errors = capture(["claude-history", "agent", *args], SECONDS)
+  if code != 0:
+    detail = re.search(r"detail=(\S+)", errors)
+    raise RuntimeError(unquote(detail[1]) if detail else clean(errors) or f"claude-history exited with {code}")
+  return output
 
 
 def fields(line):
@@ -402,6 +448,8 @@ def main(args):
 
 
 if __name__ == "__main__":
+  # Backend.qml's deadline: leave by an exception, so capture stops its program.
+  signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
   try:
     answer = main(sys.argv[1:])
   except FileNotFoundError as error:
