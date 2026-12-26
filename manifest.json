@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "sgruendel.agents-history",
   "name": "Agents History",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Stefan Gründel",
   "license": "MIT",
   "description": "Search, read, and resume past coding agent sessions from the bar",
