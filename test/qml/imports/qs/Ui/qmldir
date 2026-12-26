@@ -1,0 +1,5 @@
+module qs.Ui
+BarWidget 1.0 BarWidget.qml
+KeyboardPanel 1.0 KeyboardPanel.qml
+ShellIpc 1.0 ShellIpc.qml
+WidgetButton 1.0 WidgetButton.qml

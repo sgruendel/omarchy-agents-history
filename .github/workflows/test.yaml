@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    name: Python and shell
+    name: Python, QML, and shell
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -18,8 +18,18 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Run tests
+      - name: Install QML test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            qt6-declarative-dev-tools qml6-module-qtquick qml6-module-qtquick-window \
+            qml6-module-qttest
+
+      - name: Run backend tests
         run: test/history-test.py
+
+      - name: Run panel tests
+        run: test/panel-test.py
 
       - name: Check shell scripts
         run: shellcheck bin/setup
