@@ -103,6 +103,78 @@ FocusScope {
     }
   }
 
+  // The foot of a page: its keys, or what went wrong instead.
+  component KeyHints: Item {
+    id: footer
+    property var hints: []
+    property string note: ""
+    property string problem: ""
+
+    width: parent.width
+    height: Style.space(34)
+
+    PanelSeparator { width: parent.width; foreground: view.ink }
+
+    PlainText {
+      anchors.centerIn: parent
+      width: Math.min(implicitWidth, parent.width)
+      visible: footer.problem !== ""
+      text: footer.problem
+      color: Commons.Color.urgent
+      font.pixelSize: Style.font.caption
+      elide: Text.ElideRight
+      maximumLineCount: 1
+    }
+
+    Row {
+      anchors.centerIn: parent
+      visible: footer.problem === ""
+      spacing: Style.space(12)
+      // Translated hints can be longer than the panel is wide.
+      scale: Math.min(1, parent.width / Math.max(1, implicitWidth))
+
+      PlainText {
+        anchors.verticalCenter: parent.verticalCenter
+        visible: text !== ""
+        text: footer.note
+        color: view.faint
+        font.pixelSize: Style.font.caption
+      }
+
+      Repeater {
+        model: footer.hints
+
+        delegate: Row {
+          id: hint
+          required property var modelData
+          spacing: Style.space(4)
+
+          Rectangle {
+            width: keys.implicitWidth + Style.space(8)
+            height: Math.max(Style.space(20), Style.font.caption + Style.space(6))
+            radius: Math.min(Style.cornerRadius, height / 2)
+            color: Util.alpha(view.ink, 0.08)
+
+            PlainText {
+              id: keys
+              anchors.centerIn: parent
+              text: hint.modelData.keys
+              color: Util.alpha(view.ink, 0.85)
+              font.pixelSize: Style.font.caption
+            }
+          }
+
+          PlainText {
+            anchors.verticalCenter: parent.verticalCenter
+            text: hint.modelData.action
+            color: view.faint
+            font.pixelSize: Style.font.caption
+          }
+        }
+      }
+    }
+  }
+
   // Over stdin: a long message does not fit in an argument.
   Process {
     id: copier
@@ -328,17 +400,16 @@ FocusScope {
       }
     }
 
-    PlainText {
+    KeyHints {
       id: listFooter
       opacity: view.widget.needsSetup ? 0 : 1
       anchors.bottom: parent.bottom
-      width: parent.width
-      elide: Text.ElideRight
-      maximumLineCount: 1
-      readonly property bool failed: !!view.widget.problem && !view.widget.needsSetup
-      text: failed ? view.problemText(view.widget.problem) : view.strings.t("hint.list")
-      color: failed ? Commons.Color.urgent : view.faint
-      font.pixelSize: Style.font.caption
+      problem: view.problemText(view.widget.problem)
+      hints: [
+        { keys: "Enter", action: view.strings.t("hint.read") },
+        { keys: "Ctrl+Enter", action: view.strings.t("hint.resume") },
+        { keys: "← →", action: view.strings.t("hint.folder") }
+      ]
     }
   }
 
@@ -504,16 +575,15 @@ FocusScope {
       }
     }
 
-    PlainText {
+    KeyHints {
       id: transcriptFooter
       anchors.bottom: parent.bottom
-      width: parent.width
-      elide: Text.ElideRight
-      maximumLineCount: 1
-      text: view.widget.problem ? view.problemText(view.widget.problem)
-        : (view.widget.cut ? view.strings.t("transcript.cut") + "  ·  " : "") + view.strings.t("hint.transcript")
-      color: view.widget.problem ? Commons.Color.urgent : view.faint
-      font.pixelSize: Style.font.caption
+      problem: view.problemText(view.widget.problem)
+      note: view.widget.cut ? view.strings.t("transcript.cut") : ""
+      hints: [
+        { keys: "Enter", action: view.strings.t("hint.resume") },
+        { keys: "Esc", action: view.strings.t("hint.back") }
+      ]
     }
   }
 }
