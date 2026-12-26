@@ -17,7 +17,8 @@ TestCase {
   function asked(verb) {
     for (var i = 0; i < widget.resources.length; i++) {
       var backend = widget.resources[i]
-      if (!backend.busy) continue
+      // The typing timer runs too, but cannot be asked.
+      if (!backend.ask || !backend.running) continue
       var question = backend.command.slice(backend.command.indexOf(widget.program) + 1)
       if (question[0] === verb) return { backend: backend, question: question.join(" ") }
     }

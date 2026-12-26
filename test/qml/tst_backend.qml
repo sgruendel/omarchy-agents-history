@@ -19,6 +19,7 @@ TestCase {
   }
 
   function finish(text, code) {
+    verify(backend.running, "not started")
     backend.stdout.text = text
     backend.stdout.streamFinished()
     backend.exited(code)
@@ -34,16 +35,37 @@ TestCase {
     console.log("COMMAND " + JSON.stringify({ command: backend.command, seconds: backend.maxSeconds, bytes: backend.maxBytes }))
   }
 
-  function test_waitsForOutputAndExitInEitherOrder() {
+  function test_waitsForBothOutputAndExit_data() {
+    return [{ tag: "output first", outputFirst: true }, { tag: "exit first", outputFirst: false }]
+  }
+
+  function test_waitsForBothOutputAndExit(data) {
+    function output() {
+      backend.stdout.text = '{"n": 1}'
+      backend.stdout.streamFinished()
+    }
+    function exit() { backend.exited(0) }
     backend.ask(["recent", "all"])
-    backend.exited(0)
+    data.outputFirst ? output() : exit()
     wait(0)
     compare(answers.count, 0)
-    backend.stdout.text = '{"n": 1}'
-    backend.stdout.streamFinished()
+    verify(backend.busy)
+    data.outputFirst ? exit() : output()
     wait(0)
     compare(answers.count, 1)
     compare(answer().n, 1)
+  }
+
+  // Valid JSON of an exact size.
+  function sized(bytes) { return '{"n":"' + "x".repeat(bytes - 8) + '"}' }
+
+  function test_anAnswerOfExactlyTheLimitFits() {
+    var text = sized(backend.maxBytes)
+    compare(text.length, 4 * 1024 * 1024)
+    backend.ask(["recent", "all"])
+    finish(text, 0)
+    compare(answer().error, undefined)
+    compare(answer().n.length, text.length - 8)
   }
 
   function test_onlyTheNewestWaitingQuestionIsAnswered() {
@@ -60,11 +82,12 @@ TestCase {
   }
 
   function test_failures_data() {
-    var large = "x".repeat(4 * 1024 * 1024 + 1)
+    var large = sized(4 * 1024 * 1024 + 1)
     return [
       { tag: "deadline", text: "", code: 124, detail: "no answer within 60 seconds" },
       { tag: "killed after the deadline", text: "", code: 137, detail: "no answer within 60 seconds" },
-      { tag: "too large", text: large, code: 1, detail: "the answer is too large" },
+      { tag: "a byte too large", text: large, code: 0, detail: "the answer is too large" },
+      { tag: "too large and cut off", text: large, code: 1, detail: "the answer is too large" },
       { tag: "failed with output", text: '{"n": 1}', code: 1, detail: "" },
       { tag: "not JSON", text: "Traceback", code: 0, detail: "" },
     ]
