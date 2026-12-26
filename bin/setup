@@ -7,6 +7,8 @@ set -euo pipefail
 
 version=0.1.83
 checksum=6789404700721c15770f616e479251ccfff7c5b8283ae925155007f43c9411da
+# The release is 15 MB. The limit keeps a wrong response from filling the disk.
+max_size=32M
 target="$HOME/.local/bin"
 
 if [[ $(uname -m) != x86_64 ]]; then
@@ -19,7 +21,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 echo "Downloading claude-history $version..."
-curl -fsSL --proto '=https' --retry 3 --connect-timeout 10 --max-time 120 -o "$work/release.tar.gz" \
+curl -fsSL --proto '=https' --retry 3 --connect-timeout 10 --max-time 120 \
+  --max-filesize "$max_size" -o "$work/release.tar.gz" \
   "https://github.com/raine/claude-history/releases/download/v$version/claude-history-linux-amd64.tar.gz"
 if ! sha256sum --check --status <<< "$checksum  $work/release.tar.gz"; then
   echo "The download does not match its checksum. Nothing was installed." >&2
