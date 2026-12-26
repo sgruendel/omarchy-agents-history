@@ -156,6 +156,8 @@ FocusScope {
         font.pixelSize: Style.font.title
         maximumLength: 500
         keyHandler: listKeys
+        // FilterInput hides the cursor; this brings back Qt's own.
+        cursorDelegate: null
         text: view.widget.query
         onTextEdited: view.widget.search(text)
       }
