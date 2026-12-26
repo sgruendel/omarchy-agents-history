@@ -72,8 +72,12 @@ Skip them if you also use claude-history on its own.
 
 ```bash
 test/history-test.py
+test/panel-test.py
 shellcheck bin/setup
 ```
+
+`test/panel-test.py` runs the QML against stand-ins for Quickshell and Omarchy in `test/qml/imports`. It needs Qt 6's
+`qmltestrunner`, and skips those tests without it.
 
 ## License
 
